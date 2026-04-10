@@ -470,6 +470,18 @@ GROUP BY codigo_emp, codigo_suc;`,
 export const inactivarCompraVenta = async (req, res) => {
     const { id } = req.params;
     const { forzar } = req.query;
+ const usuario_id = req.user.id;
+  // 🔹 Obtener usuario
+  const usuario = await pool.query(
+    "SELECT nombre FROM usuarios WHERE id = $1",
+    [usuario_id]
+  );
+  const fecha = new Date();
+
+  const pad = (n) => n.toString().padStart(2, "0");
+
+  const fechaFormateada = `${pad(fecha.getDate())}/${pad(fecha.getMonth() + 1)}/${fecha.getFullYear()} ${pad(fecha.getHours())}:${pad(fecha.getMinutes())}:${pad(fecha.getSeconds())}`;
+
 
     const client = await pool.connect();
 
@@ -513,6 +525,43 @@ export const inactivarCompraVenta = async (req, res) => {
             [id]
         );
 
+
+    // 3️⃣ BUSCAR MOVIMIENTO FINANCIERO
+    const mov = await client.query(
+      `SELECT id 
+             FROM movimientos_financieros 
+             WHERE referencia = $1`,
+      [`V${id}`]
+    );
+
+
+
+    if (mov.rowCount > 0) {
+      const movimientoId = mov.rows[0].id;
+      const motivo = 'INACTIVADO POR MODULO VENTA!!'
+      const obs = `Inactivado por: ${usuario.rows[0].nombre} | ${fechaFormateada} | ${motivo}`;
+
+      // 4️⃣ INACTIVAR FINANCIERO
+      await client.query(
+        `UPDATE movimientos_financieros
+                 SET estado = 'INACTIVO', motivo_inac = $2
+                 WHERE id = $1`,
+        [movimientoId, obs]
+      );
+
+
+      // 6️⃣ INACTIVAR CAJA
+      await client.query(
+        `UPDATE movimientos_caja
+                 SET estado = 'INACTIVO'
+                 WHERE ref_financiero = $1`,
+        [movimientoId]
+      );
+    }
+
+
+
+
         await client.query("COMMIT");
 
         res.json({ message: "Registro inactivado correctamente" });
@@ -529,3 +578,91 @@ export const inactivarCompraVenta = async (req, res) => {
     }
 };
 
+
+export const inactivarCompraVenta2 = async (req, res) => {
+  const { id } = req.params;
+  const { forzar } = req.query;
+  const usuario_id = req.user.id;
+  // 🔹 Obtener usuario
+  const usuario = await pool.query(
+    "SELECT nombre FROM usuarios WHERE id = $1",
+    [usuario_id]
+  );
+  const fecha = new Date();
+
+  const pad = (n) => n.toString().padStart(2, "0");
+
+  const fechaFormateada = `${pad(fecha.getDate())}/${pad(fecha.getMonth() + 1)}/${fecha.getFullYear()} ${pad(fecha.getHours())}:${pad(fecha.getMinutes())}:${pad(fecha.getSeconds())}`;
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    // 1️⃣ INACTIVAR VENTA
+    await client.query(
+      `UPDATE compras_ventas
+             SET estado = 'INACTIVO'
+             WHERE id = $1`,
+      [id]
+    );
+
+    // 2️⃣ INACTIVAR DEVOLUCIONES
+    const { rows: hijos } = await client.query(
+      `UPDATE compras_ventas
+             SET estado = 'INACTIVO'
+             WHERE referencia_id = $1
+             RETURNING id`,
+      [id]
+    );
+
+    // 3️⃣ BUSCAR MOVIMIENTO FINANCIERO
+    const mov = await client.query(
+      `SELECT id 
+             FROM movimientos_financieros 
+             WHERE referencia = $1`,
+      [`V${id}`]
+    );
+
+    if (mov.rowCount > 0) {
+      const movimientoId = mov.rows[0].id;
+      const motivo = 'INACTIVADO POR MODULO VENTA!!'
+      const obs = `Inactivado por: ${usuario.rows[0].nombre} | ${fechaFormateada} | ${motivo}`;
+
+      // 4️⃣ INACTIVAR FINANCIERO
+      await client.query(
+        `UPDATE movimientos_financieros
+                 SET estado = 'INACTIVO', motivo_inac = $2
+                 WHERE id = $1`,
+        [movimientoId, obs]
+      );
+
+
+      // 6️⃣ INACTIVAR CAJA
+      await client.query(
+        `UPDATE movimientos_caja
+                 SET estado = 'INACTIVO'
+                 WHERE ref_financiero = $1`,
+        [movimientoId]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    return res.json({
+      message: "Venta y movimientos relacionados inactivados correctamente"
+    });
+
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error(error);
+
+    return res.status(500).json({
+      message: "Error al inactivar",
+      error: error.message
+    });
+
+  } finally {
+    client.release();
+  }
+};
